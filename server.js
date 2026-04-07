@@ -16,6 +16,7 @@ const PORT = process.env.PORT || 4317;
 const HOST = process.env.HOST || '127.0.0.1';
 const LOG_DIR = process.env.LOG_DIR || __dirname;
 const LOG_PATH = path.join(LOG_DIR, 'claude-log.jsonl');
+const MAX_BODY_SIZE = parseInt(process.env.MAX_BODY_SIZE || '2000000', 10);
 
 // Ensure log directory exists
 fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -47,10 +48,20 @@ const server = http.createServer((req, res) => {
 
   // Append a message entry
   if (req.method === 'POST' && req.url === '/append') {
+    // Early rejection if Content-Length header exceeds limit
+    const contentLength = parseInt(req.headers['content-length'] || '0', 10);
+    if (contentLength > MAX_BODY_SIZE) {
+      console.warn(`[Claude Bridge] Rejected: Content-Length ${contentLength} exceeds ${MAX_BODY_SIZE} byte limit`);
+      return send(res, 413, { ok: false, error: `Payload too large (${contentLength} bytes, max ${MAX_BODY_SIZE})` });
+    }
+
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 2_000_000) {
+      // Streaming size check in case Content-Length was missing or lied
+      if (raw.length > MAX_BODY_SIZE) {
+        console.warn(`[Claude Bridge] Rejected: streamed body exceeded ${MAX_BODY_SIZE} byte limit`);
+        send(res, 413, { ok: false, error: `Payload too large (max ${MAX_BODY_SIZE} bytes)` });
         req.destroy();
       }
     });
